@@ -1,10 +1,10 @@
 # ⚡ ¿Cómo se produce la electricidad en el mundo? — Dashboard EDA
 
-[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](URL_DEL_DASHBOARD)
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://centrales-electricas-camilo.streamlit.app)
 
 Dashboard interactivo en **Streamlit** que comunica, a una audiencia no técnica, los resultados del análisis exploratorio de datos (EDA) de la **Global Power Plant Database** del World Resources Institute.
 
-🔗 **Dashboard publicado:** URL_DEL_DASHBOARD
+🔗 **Dashboard publicado:** https://centrales-electricas-camilo.streamlit.app
 
 ---
 
@@ -17,6 +17,10 @@ Se usó la **Global Power Plant Database v1.1** (World Resources Institute, disp
 El dashboard permite filtrar por tipo y fuente de energía, país, tamaño de la planta y año de entrada en operación. Muestra indicadores clave, una tabla filtrable y descargable, un mapa, gráficos de la Tarea 3 actualizables con los filtros, la validación estadística (prueba t de Welch) explicada en lenguaje claro y una narrativa de hallazgos y recomendaciones.
 
 ## Captura del dashboard
+
+**Dashboard publicado en Streamlit Community Cloud:**
+
+![Dashboard publicado](assets/captura_publicada.png)
 
 ![Pestaña de hallazgos](assets/captura_hallazgos.png)
 

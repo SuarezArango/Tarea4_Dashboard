@@ -11,6 +11,7 @@ Ejecutar localmente con:  streamlit run app.py
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter
 import numpy as np
 import pandas as pd
 import seaborn as sns
@@ -83,7 +84,34 @@ def formato_num(x: float, dec: int = 1) -> str:
     return f"{x:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def mostrar(fig, **kwargs):
+    """Muestra la figura en Streamlit y la cierra para no acumular figuras en memoria (sugerencia IA 1.1)."""
+    st.pyplot(fig, **kwargs)
+    plt.close(fig)
+
+
+# Marcas legibles en ejes logarítmicos: "1 MW", "10 MW", "1.000 MW" (sugerencia IA 2.5)
+FORMATO_MW = FuncFormatter(lambda v, _: f"{v:,.0f} MW".replace(",", "."))
+FORMATO_GWH = FuncFormatter(lambda v, _: f"{v:,.0f} GWh".replace(",", ".") if v >= 1 else f"{v:g} GWh")
+
+if not RUTA_DATOS.exists():  # sugerencia IA 4.3
+    st.error("No se encontró el archivo de datos `global_power_plant_database.csv`. "
+             "Descárguelo de Kaggle y colóquelo junto a `app.py` (ver README).")
+    st.stop()
+
 df = cargar_datos(RUTA_DATOS)
+
+# Valores iniciales de los filtros (permiten restablecerlos con un botón – sugerencia IA 2.1)
+FILTROS_INICIALES = {
+    "f_tipos": ORDEN_TIPOS, "f_combustibles": [], "f_paises": [],
+    "f_tamano": (1, 25000), "f_anios": (1890, 2018), "f_sin_anio": True,
+}
+
+
+def restablecer_filtros():
+    """Borra el estado de los filtros: al recrearse, cada widget vuelve a su valor inicial."""
+    for clave in FILTROS_INICIALES:
+        st.session_state.pop(clave, None)
 
 # --------------------------------------------------------------------------- #
 # Sidebar – filtros
@@ -93,32 +121,36 @@ with st.sidebar:
     st.caption("Todos los indicadores y gráficos se actualizan con estos filtros.")
 
     tipos_sel = st.multiselect(
-        "Tipo de energía", ORDEN_TIPOS, default=ORDEN_TIPOS,
+        "Tipo de energía", ORDEN_TIPOS, default=FILTROS_INICIALES["f_tipos"], key="f_tipos",
         help="Fósil: carbón, gas, petróleo. Renovable: agua, sol, viento, biomasa, geotermia.",
     )
     combustibles_disp = sorted(df.loc[df["tipo_energia"].isin(tipos_sel), "combustible"].unique())
+    if "f_combustibles" in st.session_state:  # quita fuentes que ya no pertenecen al tipo elegido
+        st.session_state["f_combustibles"] = [c for c in st.session_state["f_combustibles"] if c in combustibles_disp]
     combustibles_sel = st.multiselect(
-        "Fuente específica (opcional)", combustibles_disp, default=[],
+        "Fuente específica (opcional)", combustibles_disp, key="f_combustibles",
         placeholder="Todas las fuentes del tipo elegido",
     )
     paises_sel = st.multiselect(
-        "País (opcional)", sorted(df["pais"].dropna().unique()), default=[],
+        "País (opcional)", sorted(df["pais"].dropna().unique()), default=[], key="f_paises",
         placeholder="Todos los países",
     )
 
     cap_min, cap_max = st.select_slider(
         "Tamaño de la planta (MW)",
         options=[1, 5, 10, 20, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000],
-        value=(1, 25000),
+        value=FILTROS_INICIALES["f_tamano"], key="f_tamano",
         help="Escala no lineal: la mayoría de plantas son pequeñas y unas pocas son gigantes.",
     )
     anio_min, anio_max = st.slider(
-        "Año de entrada en operación", min_value=1890, max_value=2018, value=(1890, 2018),
+        "Año de entrada en operación", min_value=1890, max_value=2018, value=FILTROS_INICIALES["f_anios"], key="f_anios",
     )
     incluir_sin_anio = st.checkbox(
-        "Incluir plantas sin año registrado", value=True,
+        "Incluir plantas sin año registrado", value=True, key="f_sin_anio",
         help="El 48 % de las plantas no tiene año de entrada en operación.",
     )
+
+    st.button("↺ Restablecer filtros", on_click=restablecer_filtros)
 
     st.divider()
     st.caption("Fuente: Global Power Plant Database v1.1 – World Resources Institute (Kaggle).")
@@ -175,9 +207,10 @@ def grafico_caja_tamano(data: pd.DataFrame):
     sns.boxplot(data=data, x="tipo_energia", y="capacidad_mw", order=orden,
                 hue="tipo_energia", palette=COLORES, legend=False, ax=ax)
     ax.set_yscale("log")
+    ax.yaxis.set_major_formatter(FORMATO_MW)
     ax.set_title("¿Qué tan grandes son las plantas de cada tipo?")
     ax.set_xlabel("Tipo de energía")
-    ax.set_ylabel("Tamaño de la planta (MW, escala logarítmica)")
+    ax.set_ylabel("Tamaño de la planta (escala que crece de 10 en 10)")
     fig.tight_layout()
     return fig
 
@@ -193,9 +226,11 @@ def grafico_dispersion(data: pd.DataFrame):
         ax.plot(x_ref, x_ref * 8760 / 1000, "k--", lw=1, label="Máximo posible (24 h los 365 días)")
     ax.set_xscale("log")
     ax.set_yscale("log")
+    ax.xaxis.set_major_formatter(FORMATO_MW)
+    ax.yaxis.set_major_formatter(FORMATO_GWH)
     ax.set_title("Plantas más grandes producen más energía… pero no todas por igual")
-    ax.set_xlabel("Tamaño de la planta (MW, escala logarítmica)")
-    ax.set_ylabel("Energía producida al año (GWh, escala logarítmica)")
+    ax.set_xlabel("Tamaño de la planta (escala que crece de 10 en 10)")
+    ax.set_ylabel("Energía producida al año (escala que crece de 10 en 10)")
     ax.legend(title="Tipo de energía", markerscale=2, fontsize=8)
     fig.tight_layout()
     return fig
@@ -226,7 +261,8 @@ def grafico_paises(data: pd.DataFrame, n: int = 10):
     ax.set_title(f"Países con mayor capacidad instalada (top {len(top)}) y de dónde viene su energía")
     ax.set_xlabel("")
     ax.set_ylabel("Capacidad instalada (GW)")
-    ax.tick_params(axis="x", rotation=30)
+    ax.set_xticklabels([("EE. UU." if p == "United States of America" else p) for p in d.index],
+                       rotation=35, ha="right")
     ax.legend(title="Tipo de energía")
     fig.tight_layout()
     return fig
@@ -256,16 +292,31 @@ def grafico_plantas_vs_capacidad(data: pd.DataFrame):
 # Pestaña: Hallazgos (narrativa para audiencia no técnica)
 # --------------------------------------------------------------------------- #
 with tab_hallazgos:
-    st.caption("Esta sección resume el análisis completo (los 28.664 registros), sin aplicar los filtros.")
+    st.info("Esta sección resume el análisis completo de las 28.664 plantas y **no cambia con los filtros**. "
+            "Para explorar con filtros, use las demás pestañas.", icon="ℹ️")
+    with st.expander("📖 Cómo leer este dashboard (glosario rápido)"):
+        st.markdown("""
+- **Capacidad o tamaño de una planta (MW, megavatios):** la máxima electricidad que puede producir en un instante.
+  Como referencia, 1 MW alcanza aproximadamente para cientos de hogares.
+- **GW (gigavatios):** 1.000 MW. **GWh:** energía producida en el año.
+- **Fósil:** carbón, gas y petróleo. **Renovable:** agua, sol, viento, biomasa y calor de la Tierra.
+- **Factor de planta:** qué parte del año produciría la planta si funcionara a plena capacidad (de 0 a 1).
+- **Promedio vs. tamaño típico (mediana):** el promedio se infla con unas pocas plantas gigantes; la mediana
+  indica el tamaño de una planta "del montón".
+""")
     narrativa = RUTA_HALLAZGOS.read_text(encoding="utf-8") if RUTA_HALLAZGOS.exists() else ""
     bloques = narrativa.split("<!-- GRAFICO_1 -->")
     st.markdown(bloques[0])
     if len(bloques) > 1:
         parte_2 = bloques[1].split("<!-- GRAFICO_2 -->")
-        st.pyplot(grafico_plantas_vs_capacidad(df), width="stretch")
+        col_graf, _ = st.columns([2, 1])
+        with col_graf:
+            mostrar(grafico_plantas_vs_capacidad(df), width="stretch")
         st.markdown(parte_2[0])
         if len(parte_2) > 1:
-            st.pyplot(grafico_tendencia(df), width="stretch")
+            col_graf2, _ = st.columns([2, 1])
+            with col_graf2:
+                mostrar(grafico_tendencia(df), width="stretch")
             st.markdown(parte_2[1])
 
 # --------------------------------------------------------------------------- #
@@ -288,11 +339,11 @@ with tab_explorar:
                 "capacidad_mw": "Capacidad (MW)", "anio_operacion": "Año operación",
                 "generacion_estimada_gwh": "Generación estimada (GWh/año)", "factor_planta": "Factor de planta"}
     tabla = dff[list(columnas)].rename(columns=columnas).sort_values("Capacidad (MW)", ascending=False)
+    tabla["Año operación"] = tabla["Año operación"].map(lambda a: "Sin dato" if pd.isna(a) else str(int(a)))
     st.dataframe(
         tabla, width="stretch", hide_index=True, height=380,
         column_config={
             "Capacidad (MW)": st.column_config.NumberColumn(format="%.1f"),
-            "Año operación": st.column_config.NumberColumn(format="%d"),
             "Generación estimada (GWh/año)": st.column_config.NumberColumn(format="%.1f"),
             "Factor de planta": st.column_config.ProgressColumn(
                 min_value=0, max_value=1, format="%.2f",
@@ -310,8 +361,12 @@ with tab_explorar:
     st.dataframe(resumen.round(1), width="stretch")
 
     mapa = dff.dropna(subset=["latitude", "longitude"])
+    if len(mapa) > 5000:  # sugerencia IA 1.4: aligerar el mapa
+        mapa = mapa.nlargest(5000, "capacidad_mw")
     if not mapa.empty:
         st.markdown("##### ¿Dónde están las plantas?")
+        if len(mapa) == 5000:
+            st.caption("Para que el mapa cargue rápido se muestran las 5.000 plantas de mayor tamaño según los filtros.")
         st.map(mapa.rename(columns={"latitude": "lat", "longitude": "lon"}).assign(
             color=mapa["tipo_energia"].map({"Fósil": "#8c564bAA", "Renovable": "#2ca02cAA",
                                             "Nuclear": "#9467bdAA", "Otra": "#7f7f7fAA"})),
@@ -325,23 +380,23 @@ with tab_graficos:
     st.caption("Gráficos de la Parte 3 de la Tarea 3, ahora actualizables con los filtros del panel izquierdo.")
     col_a, col_b = st.columns(2)
     with col_a:
-        st.pyplot(grafico_barras_combustible(dff), width="stretch")
+        mostrar(grafico_barras_combustible(dff), width="stretch")
         st.caption("Cuenta plantas, no energía: muchas plantas solares pequeñas pesan igual que una gran térmica.")
     with col_b:
-        st.pyplot(grafico_caja_tamano(dff), width="stretch")
+        mostrar(grafico_caja_tamano(dff), width="stretch")
         st.caption("La línea dentro de cada caja es el tamaño típico; los puntos sueltos son plantas excepcionalmente grandes.")
 
     col_c, col_d = st.columns(2)
     with col_c:
-        st.pyplot(grafico_dispersion(dff), width="stretch")
+        mostrar(grafico_dispersion(dff), width="stretch")
         st.caption("Cada punto es una planta. Las nucleares y fósiles quedan más cerca de la línea punteada: "
                    "aprovechan más su capacidad que las solares o eólicas, que dependen del clima.")
     with col_d:
-        st.pyplot(grafico_paises(dff), width="stretch")
+        mostrar(grafico_paises(dff), width="stretch")
         st.caption("Barras apiladas: cuánta capacidad de cada tipo tiene cada país.")
 
     if dff["anio_operacion"].between(1950, 2017).any():
-        st.pyplot(grafico_tendencia(dff), width="stretch")
+        mostrar(grafico_tendencia(dff), width="stretch")
         st.caption("Solo incluye plantas que siguen operando y tienen año registrado. "
                    "La caída de 2016–2017 se debe a que los datos llegan hasta 2017–2018, no a una caída real.")
 
